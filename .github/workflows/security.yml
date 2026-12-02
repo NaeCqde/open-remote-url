@@ -18,10 +18,11 @@ name: security
 #    no workflow / dependency / build-script / install-script files, CI green).
 #
 # What the agent cannot do, in any job:
-# set a variable for a later step (`GITHUB_ENV` and `GITHUB_PATH` are turned aside in the jobs that run it with a shell,
-# so an injected BASH_ENV cannot reach the step that holds the token). What it can still do is talk to the network, so an
-# injection that makes it run code can leak its API key: treat the key as disposable and rotate it when a pull request from
-# a stranger looks like it tried.
+# set a variable for a later step (`GITHUB_ENV` and `GITHUB_PATH` are turned aside in the jobs that run it with a shell;
+# the steps that run after an agent still start `/bin/sh` by its absolute path, with a fixed PATH and a fixed IFS, so an
+# injected BASH_ENV, BASH_FUNC_* or PATH entry cannot run code there). The external checkout does not keep the GitHub token
+# in .git/config. What the agent can still do is talk to the network, so an injection that makes it run code can leak its
+# API key: treat the key as disposable and rotate it when a pull request from a stranger looks like it tried.
 # 3. Once a week (a weekday and hour of its own per repository, so the usage is spread over the week), and by hand: the agent
 #    merges the open Dependabot pull requests whose checks pass, handles the open Dependabot alerts, reads the whole repository,
 #    fixes the vulnerabilities, opens a pull request and merges it once the checks pass. A first step decides in a few seconds
@@ -69,7 +70,7 @@ jobs:
         steps:
             # The owner's token (it can get past the branch protection) is given to Claude only for pull requests of the owner's own account:
             # the diff of anybody else with write access is untrusted and could steer Claude (prompt injection) into using it.
-            - uses: actions/checkout@v4
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
               with:
                   ref: ${{ github.event.pull_request.head.ref }}
                   fetch-depth: 0
@@ -80,7 +81,7 @@ jobs:
               id: last
               run: |
                   if git log -1 --format=%s | grep -q '^\[security-fix\]'; then echo "mine=true" >> "$GITHUB_OUTPUT"; else echo "mine=false" >> "$GITHUB_OUTPUT"; fi
-            - uses: actions/setup-node@v4
+            - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
               with:
                   node-version: 24
             - name: Install pi
@@ -93,7 +94,6 @@ jobs:
                   curl -fsSL -o "$pi_tgz" "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-$pi_version.tgz"
                   [ "$(openssl dgst -sha512 -binary "$pi_tgz" | base64 -w0)" = "$pi_sha512" ] || { echo "the pi tarball does not match the pinned SHA-512"; exit 1; }
                   npm install --prefix "$RUNNER_TEMP/pi" --ignore-scripts "$pi_tgz"
-                  echo "$RUNNER_TEMP/pi/node_modules/.bin" >> "$GITHUB_PATH"
             - name: Review of the pull request (pi, opencode-go deepseek-v4.1-flash)
               if: steps.last.outputs.mine != 'true'
               timeout-minutes: 45
@@ -130,7 +130,7 @@ jobs:
                   # a file of the pull request could otherwise make it write BASH_ENV there and run code
                   # in the step that holds the token.
                   GITHUB_ENV="$RUNNER_TEMP/env.ignored" GITHUB_PATH="$RUNNER_TEMP/path.ignored" \
-                  pi -p --no-session --provider opencode-go --model deepseek-v4.1-flash --thinking low \
+                  "$RUNNER_TEMP/pi/node_modules/.bin/pi" -p --no-session --provider opencode-go --model deepseek-v4.1-flash --thinking low \
                       --tools "read,grep,find,ls,edit,write,bash" \
                       --no-extensions --no-skills --no-mcp --no-context-files --no-approve \
                       "$PROMPT"
@@ -161,18 +161,32 @@ jobs:
                   # a file of the pull request could otherwise make it write BASH_ENV there and run code
                   # in the step that holds the token.
                   GITHUB_ENV="$RUNNER_TEMP/env.ignored" GITHUB_PATH="$RUNNER_TEMP/path.ignored" \
-                  pi -p --no-session --provider opencode-go --model deepseek-v4.1-flash --thinking low \
+                  "$RUNNER_TEMP/pi/node_modules/.bin/pi" -p --no-session --provider opencode-go --model deepseek-v4.1-flash --thinking low \
                       --tools "read,grep,find,ls,write,bash" \
                       --no-extensions --no-skills --no-mcp --no-context-files --no-approve \
                       "$PROMPT"
             - name: Merge if the review found nothing left and the pull request looks finished
+              # /bin/sh by its absolute path, not the PATH that the agent could have changed. dash also ignores BASH_ENV and
+              # BASH_FUNC_*, so a variable written for this step cannot run code before the author check below.
+              shell: /bin/sh -e {0}
               env:
                   GH_TOKEN: ${{ secrets.WEEKLY_SECURITY_TOKEN }}
                   PR: ${{ github.event.pull_request.number }}
                   AUTHOR: ${{ github.event.pull_request.user.login }}
                   OWNER: ${{ github.repository_owner }}
                   BASE: ${{ github.base_ref }}
+                  BASH_ENV: /dev/null
+                  ENV: /dev/null
               run: |
+                  unset IFS
+                  set -f
+                  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+                  GIT_CONFIG_GLOBAL=/dev/null
+                  GIT_CONFIG_NOSYSTEM=1
+                  GH_PAGER=cat
+                  PAGER=cat
+                  GIT_PAGER=cat
+                  export PATH GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM GH_PAGER PAGER GIT_PAGER
                   say() { echo "$1"; gh pr comment "$PR" --body "$1" || true; }
                   # Only the pull requests of the owner's account are merged here: anybody else with write access could otherwise get
                   # a merge with the owner's token past the branch protection (the diff is untrusted, and so is Claude's reading of it).
@@ -233,12 +247,14 @@ jobs:
             pull-requests: write
         steps:
             # The BASE branch only: the code of the pull request is never checked out, built or run in this job.
-            - uses: actions/checkout@v4
+            # persist-credentials: false keeps the GitHub token out of .git/config, which the read-only agent can read.
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
               with:
                   fetch-depth: 1
+                  persist-credentials: false
             - name: Decision file
               run: echo "DECISION=$RUNNER_TEMP/decision.json" >> "$GITHUB_ENV"
-            - uses: actions/setup-node@v4
+            - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
               with:
                   node-version: 24
             - name: Install pi
@@ -251,7 +267,6 @@ jobs:
                   curl -fsSL -o "$pi_tgz" "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-$pi_version.tgz"
                   [ "$(openssl dgst -sha512 -binary "$pi_tgz" | base64 -w0)" = "$pi_sha512" ] || { echo "the pi tarball does not match the pinned SHA-512"; exit 1; }
                   npm install --prefix "$RUNNER_TEMP/pi" --ignore-scripts "$pi_tgz"
-                  echo "$RUNNER_TEMP/pi/node_modules/.bin" >> "$GITHUB_PATH"
             # The pull request is read as data by gh before the agent runs. The agent itself gets no shell, no network and no
             # GitHub token: a prompt injection in the diff cannot run a command, exfiltrate a secret or write to the repository.
             - name: Read the pull request (data only, never run)
@@ -298,31 +313,55 @@ jobs:
                   # a file of the pull request could otherwise make it write BASH_ENV there and run code
                   # in the step that holds the token.
                   GITHUB_ENV="$RUNNER_TEMP/env.ignored" GITHUB_PATH="$RUNNER_TEMP/path.ignored" \
-                  pi -p --no-session --provider opencode-go --model deepseek-v4.1-flash --thinking low \
+                  "$RUNNER_TEMP/pi/node_modules/.bin/pi" -p --no-session --provider opencode-go --model deepseek-v4.1-flash --thinking low \
                       --tools "read,grep,find,ls,write" \
                       --no-extensions --no-skills --no-mcp --no-context-files --no-approve \
                       "$PROMPT"
             - name: Post the comment of the judgement
+              # /bin/sh by its absolute path: the agent cannot choose the shell or the commands through PATH/BASH_ENV/BASH_FUNC_*.
+              shell: /bin/sh -e {0}
               env:
                   GH_TOKEN: ${{ github.token }}
                   PR: ${{ github.event.pull_request.number }}
                   OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+                  BASH_ENV: /dev/null
+                  ENV: /dev/null
               run: |
-                  set -euo pipefail
+                  unset IFS
+                  set -f
+                  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+                  GH_PAGER=cat
+                  PAGER=cat
+                  export PATH GH_PAGER PAGER
                   [ -s "$RUNNER_TEMP/comment.md" ] || { echo "the agent wrote no comment"; exit 1; }
-                  # Belt and braces: never publish the provider key, even if the data of the pull request talked the agent into echoing it.
+                  # Belt and braces: never publish a token or the provider key, even if the data of the pull request talked the agent
+                  # into echoing it (the checkout does not persist the token, but a file could still carry it).
+                  if [ -n "${GH_TOKEN:-}" ] && grep -qF -- "$GH_TOKEN" "$RUNNER_TEMP/comment.md"; then
+                    echo "the comment contains the GitHub token: not posted"; exit 1
+                  fi
                   if [ -n "${OPENCODE_API_KEY:-}" ] && grep -qF -- "$OPENCODE_API_KEY" "$RUNNER_TEMP/comment.md"; then
                     echo "the comment contains the provider key: not posted"; exit 1
                   fi
                   gh pr comment "$PR" --body-file "$RUNNER_TEMP/comment.md"
             # Without the agent: the fixed rules decide, whatever the decision file says.
             - name: Merge if the decision and the fixed rules agree
+              # /bin/sh by its absolute path, not the PATH that the agent could have changed. dash also ignores BASH_ENV and
+              # BASH_FUNC_*, so a variable written for this step cannot run code before the fixed rules below.
+              shell: /bin/sh -e {0}
               env:
                   BASE: ${{ github.base_ref }}
                   GH_TOKEN: ${{ secrets.WEEKLY_SECURITY_TOKEN }}
                   PR: ${{ github.event.pull_request.number }}
                   SHA: ${{ github.event.pull_request.head.sha }}
+                  BASH_ENV: /dev/null
+                  ENV: /dev/null
               run: |
+                  unset IFS
+                  set -f
+                  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+                  GH_PAGER=cat
+                  PAGER=cat
+                  export PATH GH_PAGER PAGER
                   say() { echo "$1"; gh pr comment "$PR" --body "$1" || true; }
                   # A pull request that looks unfinished is never merged automatically (draft, WIP / do-not-merge in the title, labels,
                   # commit messages, an unchecked task list in the description).
@@ -366,7 +405,9 @@ jobs:
                   if echo "$files" | grep -Eqi '(^|/)(\.github/|Cargo\.(toml|lock)$|package(-lock)?\.json$|(pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$|go\.(mod|sum)$|build\.rs$|post_build\.rs$|build\.[cm]?[jt]s$|patches/|bunfig\.toml$|\.npmrc$|tsconfig\.json$|Dockerfile|compose\.ya?ml$|wrangler\.|LICENSE|docs/SPEC\.md$|[^/]*\.(sh|bat|ps1|cmd)$|[^/]*\.(exe|dll|so|dylib|wasm|zip|jar)$)'; then
                     say "Not merged automatically: the change touches files that only the owner may merge (workflows, dependencies, build or install scripts, binaries, the license or the specification)."; exit 0
                   fi
-                  read -r add del n < <(gh pr view "$PR" --json additions,deletions,changedFiles --jq '"\(.additions) \(.deletions) \(.changedFiles)"')
+                  counts=$(gh pr view "$PR" --json additions,deletions,changedFiles --jq '"\(.additions) \(.deletions) \(.changedFiles)"')
+                  set -- $counts
+                  add=${1:-0}; del=${2:-0}; n=${3:-0}
                   if [ $((add + del)) -gt 300 ] || [ "$n" -gt 15 ]; then say "Not merged automatically: the change is too large ($add additions, $del deletions, $n files)."; exit 0; fi
                   why=$(wait_ci "$SHA") || { say "Not merged automatically: $why (a maintainer has to look at it)."; exit 0; }
                   gh pr merge "$PR" --squash --match-head-commit "$SHA" && echo "merged"
@@ -380,7 +421,7 @@ jobs:
             contents: write
             pull-requests: write
         steps:
-            - uses: actions/checkout@v4
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
               with:
                   fetch-depth: 0
                   token: ${{ secrets.WEEKLY_SECURITY_TOKEN || github.token }}
@@ -406,7 +447,7 @@ jobs:
                   [ "${prs:-0}" -gt 0 ] && run "$prs open Dependabot pull requests"
                   echo "run=false" >> "$GITHUB_OUTPUT"
                   echo "Nothing changed: the agent is not called."
-            - uses: actions/setup-node@v4
+            - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
               if: steps.gate.outputs.run == 'true'
               with:
                   node-version: 24
@@ -421,7 +462,6 @@ jobs:
                   curl -fsSL -o "$pi_tgz" "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-$pi_version.tgz"
                   [ "$(openssl dgst -sha512 -binary "$pi_tgz" | base64 -w0)" = "$pi_sha512" ] || { echo "the pi tarball does not match the pinned SHA-512"; exit 1; }
                   npm install --prefix "$RUNNER_TEMP/pi" --ignore-scripts "$pi_tgz"
-                  echo "$RUNNER_TEMP/pi/node_modules/.bin" >> "$GITHUB_PATH"
             - name: Weekly security maintenance (pi, opencode-go deepseek-v4.1-flash)
               if: steps.gate.outputs.run == 'true'
               timeout-minutes: 55
@@ -460,7 +500,7 @@ jobs:
                   # a file of the pull request could otherwise make it write BASH_ENV there and run code
                   # in the step that holds the token.
                   GITHUB_ENV="$RUNNER_TEMP/env.ignored" GITHUB_PATH="$RUNNER_TEMP/path.ignored" \
-                  pi -p --no-session --provider opencode-go --model deepseek-v4.1-flash --thinking medium \
+                  "$RUNNER_TEMP/pi/node_modules/.bin/pi" -p --no-session --provider opencode-go --model deepseek-v4.1-flash --thinking medium \
                       --tools "read,grep,find,ls,edit,write,bash" \
                       --no-extensions --no-skills --no-mcp --no-context-files --no-approve \
                       "$PROMPT"
