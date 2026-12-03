@@ -128,8 +128,12 @@ jobs:
                   PROMPT
                   # The agent must not set the environment of the next step (GITHUB_ENV / GITHUB_PATH):
                   # a file of the pull request could otherwise make it write BASH_ENV there and run code
-                  # in the step that holds the token.
+                  # in the step that holds the token. Turning the variables aside only changes what pi
+                  # inherits: a process can still find the runner's real files (its parent's environment,
+                  # /proc) and write them, so the EXIT trap strips every command file after the agent
+                  # finishes, before the runner starts a later step.
                   rm -f "$RUNNER_TEMP"/_runner_file_commands/* 2>/dev/null || true
+                  trap 'rm -f "$RUNNER_TEMP"/_runner_file_commands/* 2>/dev/null || true' EXIT
                   GITHUB_ENV="$RUNNER_TEMP/env.ignored" GITHUB_PATH="$RUNNER_TEMP/path.ignored" \
                   "$RUNNER_TEMP/pi/node_modules/.bin/pi" -p --no-session --provider opencode-go --model deepseek-v4.1-flash --thinking low \
                       --tools "read,grep,find,ls,edit,write,bash" \
@@ -160,8 +164,12 @@ jobs:
                   PROMPT
                   # The agent must not set the environment of the next step (GITHUB_ENV / GITHUB_PATH):
                   # a file of the pull request could otherwise make it write BASH_ENV there and run code
-                  # in the step that holds the token.
+                  # in the step that holds the token. Turning the variables aside only changes what pi
+                  # inherits: a process can still find the runner's real files (its parent's environment,
+                  # /proc) and write them, so the EXIT trap strips every command file after the agent
+                  # finishes, before the runner starts a later step.
                   rm -f "$RUNNER_TEMP"/_runner_file_commands/* 2>/dev/null || true
+                  trap 'rm -f "$RUNNER_TEMP"/_runner_file_commands/* 2>/dev/null || true' EXIT
                   GITHUB_ENV="$RUNNER_TEMP/env.ignored" GITHUB_PATH="$RUNNER_TEMP/path.ignored" \
                   "$RUNNER_TEMP/pi/node_modules/.bin/pi" -p --no-session --provider opencode-go --model deepseek-v4.1-flash --thinking low \
                       --tools "read,grep,find,ls,write,bash" \
@@ -313,8 +321,12 @@ jobs:
                   PROMPT
                   # The agent must not set the environment of the next step (GITHUB_ENV / GITHUB_PATH):
                   # a file of the pull request could otherwise make it write BASH_ENV there and run code
-                  # in the step that holds the token.
+                  # in the step that holds the token. Turning the variables aside only changes what pi
+                  # inherits: a process can still find the runner's real files (its parent's environment,
+                  # /proc) and write them, so the EXIT trap strips every command file after the agent
+                  # finishes, before the runner starts a later step.
                   rm -f "$RUNNER_TEMP"/_runner_file_commands/* 2>/dev/null || true
+                  trap 'rm -f "$RUNNER_TEMP"/_runner_file_commands/* 2>/dev/null || true' EXIT
                   GITHUB_ENV="$RUNNER_TEMP/env.ignored" GITHUB_PATH="$RUNNER_TEMP/path.ignored" \
                   "$RUNNER_TEMP/pi/node_modules/.bin/pi" -p --no-session --provider opencode-go --model deepseek-v4.1-flash --thinking low \
                       --tools "read,grep,find,ls,write" \
@@ -501,8 +513,12 @@ jobs:
                   PROMPT
                   # The agent must not set the environment of the next step (GITHUB_ENV / GITHUB_PATH):
                   # a file of the pull request could otherwise make it write BASH_ENV there and run code
-                  # in the step that holds the token.
+                  # in the step that holds the token. Turning the variables aside only changes what pi
+                  # inherits: a process can still find the runner's real files (its parent's environment,
+                  # /proc) and write them, so the EXIT trap strips every command file after the agent
+                  # finishes, before the runner starts a later step.
                   rm -f "$RUNNER_TEMP"/_runner_file_commands/* 2>/dev/null || true
+                  trap 'rm -f "$RUNNER_TEMP"/_runner_file_commands/* 2>/dev/null || true' EXIT
                   GITHUB_ENV="$RUNNER_TEMP/env.ignored" GITHUB_PATH="$RUNNER_TEMP/path.ignored" \
                   "$RUNNER_TEMP/pi/node_modules/.bin/pi" -p --no-session --provider opencode-go --model deepseek-v4.1-flash --thinking medium \
                       --tools "read,grep,find,ls,edit,write,bash" \
