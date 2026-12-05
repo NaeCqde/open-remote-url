@@ -1,13 +1,14 @@
 name: ci
 
-# Every push and pull request builds the sender and the receiver for every platform and
-# archives them. The `latest` release is updated by a push to main (its tag moves to the pushed commit; usually with the files that the pull request run built, see `reuse`); a version
+# A push to main or a version tag, and a pull request, build the sender and the receiver for every platform and
+# archive them. The `latest` release is updated by a push to main (its tag moves to the pushed commit; usually with the files that the pull request run built, see `reuse`); a version
 # tag (`git tag v0.1.0 && git push --tags`), or a run started by hand with a tag name, makes the release of that tag. A pull
 # request does not publish anything. Changes to documentation, the license and editor settings alone do not start it.
 on:
     push:
-        # Only a push to main and a pull request run this file: a push to another branch builds nothing, so a stale branch
-        # cannot publish a release from its own old copy of this workflow.
+        # A push builds only on main (the merge that publishes `latest`) or on a `v*` tag (the release job refuses a
+        # tag whose commit is not in main). A push to another branch builds nothing, so a stale branch cannot publish
+        # a release from its own old copy of this workflow.
         branches: ["main"]
         tags:
             - "v*"
