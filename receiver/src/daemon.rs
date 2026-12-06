@@ -106,16 +106,32 @@ async fn handle_open_url(
 
     log::info!("Received request to open URL: {}", payload.url);
 
-    // open::that() is synchronous and can block while the OS launches the
-    // browser.  Run it on a dedicated thread so the tokio runtime stays free
-    // to process other requests (ports updates, subsequent opens, etc.).
+    // Opening is synchronous and can block while the OS launches the browser.
+    // Run it on a dedicated thread so the tokio runtime stays free to process
+    // other requests (ports updates, subsequent opens, etc.).
     let url = payload.url.clone();
-    tokio::task::spawn_blocking(move || match open::that(&url) {
+    tokio::task::spawn_blocking(move || match open_in_default_app(&url) {
         Ok(_) => log::info!("Successfully opened URL on Receiver browser"),
         Err(e) => log::error!("Failed to open URL on Receiver browser: {}", e),
     });
 
     (StatusCode::OK, "OK").into_response()
+}
+
+/// Hands the URL to the OS without putting it on a command line.
+///
+/// On Windows `open::that` runs `cmd /c start "" "<url>"`: a URL that came from
+/// the network can contain a quote or a newline and break out of it, running an
+/// arbitrary command. `ShellExecuteExW` (behind the `shellexecute-on-windows`
+/// feature) takes the URL as a plain string, so no shell parses it.
+#[cfg(target_os = "windows")]
+fn open_in_default_app(url: &str) -> std::io::Result<()> {
+    open::that_detached(url)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn open_in_default_app(url: &str) -> std::io::Result<()> {
+    open::that(url)
 }
 
 async fn handle_ports(
